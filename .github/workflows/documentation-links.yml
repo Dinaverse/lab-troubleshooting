@@ -1,0 +1,75 @@
+name: Documentation link validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentation-links-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Check local documentation links
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Validate local Markdown and HTML links
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          import html.parser
+          import re
+          import subprocess
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+          
+          class Links(html.parser.HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.values = []
+              def handle_starttag(self, tag, attrs):
+                  self.values.extend(value for key, value in attrs if key in ("href", "src") and value)
+          
+          raw = subprocess.run(["git", "ls-files", "-z"], check=True, capture_output=True).stdout
+          files = [Path(item.decode()) for item in raw.split(b"\0") if item]
+          checked = 0
+          errors = []
+          for file in files:
+              suffix = file.suffix.lower()
+              if suffix not in (".md", ".html"):
+                  continue
+              content = file.read_text(encoding="utf-8", errors="replace")
+              if suffix == ".md":
+                  content = re.sub(r"```.*?```|~~~.*?~~~", "", content, flags=re.S)
+                  destinations = re.findall(r"!?\[[^\]]*\]\(([^)]+)\)", content)
+              else:
+                  parser = Links()
+                  parser.feed(content)
+                  destinations = parser.values
+              for raw_destination in destinations:
+                  destination = raw_destination.strip()
+                  if not destination:
+                      continue
+                  destination = destination.strip("<>").split()[0].strip("\"'")
+                  parsed = urlsplit(destination)
+                  if parsed.scheme or parsed.netloc or not parsed.path:
+                      continue
+                  target_path = unquote(parsed.path)
+                  target = (Path(target_path.lstrip("/")) if target_path.startswith("/") else file.parent / target_path).resolve()
+                  if not target.exists():
+                      errors.append(f"{file} -> {destination}")
+                  checked += 1
+          if not checked:
+              raise SystemExit("No local Markdown/HTML links were found; refusing a vacuous pass.")
+          if errors:
+              raise SystemExit("Broken local links:\n" + "\n".join(errors))
+          print(f"Validated {checked} local links across tracked Markdown/HTML files.")
+          PYCODE
