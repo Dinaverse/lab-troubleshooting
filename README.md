@@ -47,3 +47,7 @@ Every failure here got root-caused, not just restarted away. The goal of this re
 ---
 
 *Part of the [Dinaverse](https://github.com/Dinaverse) ecosystem, documented as incidents happened, not reconstructed after the fact.*
+
+## License
+
+See [LICENSING.md](LICENSING.md) for the exact scope.
